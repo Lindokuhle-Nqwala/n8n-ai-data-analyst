@@ -1,0 +1,248 @@
+{
+  "name": "AI Data Analyst - CSV to email report",
+  "nodes": [
+    {
+      "id": "a1",
+      "name": "Upload CSV form",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.8,
+      "position": [
+        0,
+        96
+      ],
+      "parameters": {
+        "formTitle": "AI data analyst",
+        "formDescription": "Upload a CSV file. The model checks the data quality, finds the top 5 insights, draws charts and emails you the report.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "CSV file",
+              "fieldType": "file",
+              "acceptFileTypes": ".csv",
+              "multipleFiles": false,
+              "requiredField": true
+            }
+          ]
+        },
+        "responseMode": "onReceived",
+        "options": {
+          "path": "ai-data-analyst",
+          "buttonLabel": "Analyse",
+          "respondWithOptions": {
+            "values": {
+              "respondWith": "text",
+              "formSubmittedText": "Thank you. Your file is being analysed and the report will be emailed to you in about 2 to 3 minutes."
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "a2",
+      "name": "Prepare file",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        96
+      ],
+      "parameters": {
+        "jsCode": "// Rename the uploaded file to 'data' so the next node can always find it\nconst item = $input.first();\nconst keys = Object.keys(item.binary || {});\nif (!keys.length) throw new Error('No file was uploaded in the form.');\nreturn [{ json: { fileName: item.binary[keys[0]].fileName }, binary: { data: item.binary[keys[0]] } }];"
+      }
+    },
+    {
+      "id": "a3",
+      "name": "Upload CSV to OpenAI",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        448,
+        96
+      ],
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "method": "POST",
+        "url": "https://api.openai.com/v1/files",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formData",
+              "name": "purpose",
+              "value": "user_data"
+            },
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "data"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "credentials": {
+        "openAiApi": {
+          "id": "",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "id": "a4",
+      "name": "OpenAI analysis engine",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        672,
+        96
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "method": "POST",
+        "url": "https://api.openai.com/v1/responses",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ model: 'gpt-5.4-mini', instructions: \"You are a careful data analyst who works like a laboratory technical signatory. Use the python tool with pandas on the attached CSV. Every number you report must come from code you ran. Use South African English.\\n\\nWork through:\\n1. Row count, column names, data types, missing values per column.\\n2. Data quality: duplicate rows, dates that do not parse, numbers stored as text, odd or inconsistent category labels.\\n3. Assumptions you made (for example, rows with no value are excluded from totals).\\n4. The top 5 findings, each with the number behind it. Calculate every total directly from the full column and double-check it before you report it.\\n5. Charts: decide which findings are clearer as a picture. Use a bar chart for rankings or comparisons (top 10 at most, largest first) and a line chart for trends over time (in date order, covering the whole date range: use months, or quarters if there are more than 40 months). Give 1 to 3 charts, each with a clear title and axis labels. Do not save any files.\\n6. Practical next steps, and figures a person should verify against the source.\\n\\nReply with ONLY one fenced ```json block and nothing else. All text values must be plain sentences: no Markdown, no #, no **, no links. Use exactly this shape:\\n{\\n \\\"title\\\": \\\"short report title\\\",\\n \\\"summary\\\": \\\"2-3 plain sentences a manager can read in 20 seconds\\\",\\n \\\"kpis\\\": [{\\\"label\\\": \\\"Rows\\\", \\\"value\\\": \\\"2,361\\\"}],\\n \\\"columns\\\": [{\\\"name\\\": \\\"total_laid_off\\\", \\\"type\\\": \\\"number\\\", \\\"missing\\\": \\\"740 (31.3%)\\\", \\\"note\\\": \\\"short note\\\"}],\\n \\\"data_quality\\\": [{\\\"check\\\": \\\"Duplicate rows\\\", \\\"result\\\": \\\"5 exact duplicates\\\", \\\"status\\\": \\\"issue\\\"}],\\n \\\"assumptions\\\": [\\\"...\\\"],\\n \\\"findings\\\": [{\\\"headline\\\": \\\"...\\\", \\\"detail\\\": \\\"one or two sentences\\\", \\\"value\\\": \\\"key number\\\"}],\\n \\\"charts\\\": [{\\\"type\\\": \\\"bar\\\", \\\"title\\\": \\\"...\\\", \\\"x_label\\\": \\\"...\\\", \\\"y_label\\\": \\\"...\\\", \\\"items\\\": [{\\\"label\\\": \\\"United States\\\", \\\"value\\\": 256559}]}],\\n \\\"recommendations\\\": [\\\"...\\\"],\\n \\\"checks_to_confirm\\\": [\\\"...\\\"]\\n}\\nRules: 3-5 kpis; one entry in columns per column; status is ok, warning or issue; exactly 5 findings; chart type is bar or line; chart values are plain numbers.\", tools: [{ type: 'code_interpreter', container: { type: 'auto', file_ids: [$json.id] } }], input: \"Analyse the attached CSV file following your instructions.\" }) }}",
+        "options": {
+          "timeout": 300000
+        }
+      },
+      "credentials": {
+        "openAiApi": {
+          "id": "",
+          "name": "OpenAI account"
+        }
+      }
+    },
+    {
+      "id": "a5",
+      "name": "Read analysis",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        896,
+        96
+      ],
+      "parameters": {
+        "jsCode": "// Read the model's answer and turn it into structured data\nconst r = $input.first().json;\nlet text = '';\nfor (const o of (r.output || [])) {\n  if (o.type !== 'message') continue;\n  for (const c of (o.content || [])) if (c.type === 'output_text') text += (text ? '\\n\\n' : '') + c.text;\n}\nconst tryParse = s => { try { return JSON.parse(s); } catch (e) { return null; } };\nconst fenced = text.match(/```(?:json)?\\s*([\\s\\S]*?)```/);\nlet data = fenced ? tryParse(fenced[1]) : null;\nif (!data) data = tryParse(text.trim());\nif (!data && text.indexOf('{') >= 0) data = tryParse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));\nreturn [{ json: { data, raw: data ? '' : text, status: r.status || '', usage: r.usage || {} } }];"
+      }
+    },
+    {
+      "id": "a6",
+      "name": "Build email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        96
+      ],
+      "parameters": {
+        "jsCode": "// Build a Gmail-friendly HTML email from the structured analysis\nconst ex = $input.first().json;\nconst d = ex.data || {};\n// Strip any Markdown symbols the model may still have added (#, **, `, links)\nconst clean = s => String(s ?? '').replace(/^\\s*#+\\s*/gm, '').replace(/\\*\\*|__/g, '').replace(/`/g, '').replace(/\\[([^\\]]*)\\]\\([^)]*\\)/g, '$1').trim();\nconst esc = s => clean(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');\nconst arr = a => Array.isArray(a) ? a : [];\nconst fmt = n => Number(n).toLocaleString('en-ZA');\nconst NAVY = '#1f3a5f', INK = '#1a1a2e', MUTED = '#5b6475', LINE = '#e3e7ee', F = 'Arial,Helvetica,sans-serif';\nconst today = new Date().toLocaleDateString('en-ZA', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Africa/Johannesburg' });\nconst fileName = $('Prepare file').first().json.fileName || 'uploaded file';\nlet n = 0;\nconst section = t => `<tr><td style=\"padding:28px 0 10px\"><div style=\"font:bold 18px ${F};color:${NAVY};border-bottom:2px solid ${NAVY};padding-bottom:6px\">${++n}. ${esc(t)}</div></td></tr>`;\nconst row = html => `<tr><td style=\"padding:8px 0 0\">${html}</td></tr>`;\nconst th = (t, al = 'left') => `<th align=\"${al}\" style=\"padding:8px;font:bold 12px ${F};color:${MUTED};background:#f4f7fb;border-bottom:1px solid ${LINE}\">${t}</th>`;\nconst td = (t, extra = '') => `<td style=\"padding:8px;border-bottom:1px solid ${LINE};font:14px ${F};color:${INK};${extra}\">${t}</td>`;\nconst list = items => `<ul style=\"margin:0;padding-left:20px;font:14px/1.7 ${F};color:${INK}\">${items.map(a => `<li>${esc(a)}</li>`).join('')}</ul>`;\nconst pill = s => {\n  const c = { ok: ['#e6f4ea','#1e7e34','OK'], warning: ['#fff4e5','#a35f00','Check'], issue: ['#fdecea','#b3261e','Issue'] }[String(s).toLowerCase()] || ['#eef1f5', MUTED, esc(s)];\n  return `<span style=\"background:${c[0]};color:${c[1]};font:bold 11px ${F};padding:3px 9px;border-radius:10px;white-space:nowrap\">${c[2]}</span>`;\n};\nconst chartUrl = c => {\n  const items = arr(c.items).filter(x => !isNaN(Number(x.value))).slice(0, String(c.type).toLowerCase() === 'line' ? 60 : 10);\n  const isLine = String(c.type).toLowerCase() === 'line';\n  const cfg = {\n    type: isLine ? 'line' : 'horizontalBar',\n    data: { labels: items.map(x => clean(x.label)), datasets: [{ label: clean(c.y_label || 'Value'), data: items.map(x => Number(x.value)),\n      backgroundColor: isLine ? 'rgba(31,58,95,0.15)' : '#1f3a5f', borderColor: '#1f3a5f', borderWidth: 2, fill: isLine, pointRadius: 3 }] },\n    options: {\n      title: { display: true, text: clean(c.title), fontSize: 16, fontColor: '#1a1a2e' },\n      legend: { display: false },\n      layout: { padding: { right: isLine ? 10 : 60 } },\n      scales: {\n        xAxes: [{ scaleLabel: { display: true, labelString: clean(isLine ? c.x_label : (c.y_label || c.x_label)) }, ticks: { beginAtZero: true } }],\n        yAxes: [{ scaleLabel: { display: true, labelString: clean(isLine ? c.y_label : c.x_label) }, ticks: { beginAtZero: true } }]\n      },\n      plugins: { datalabels: { display: !isLine, anchor: 'end', align: 'end', color: '#1a1a2e', font: { weight: 'bold' } } }\n    }\n  };\n  const h = isLine ? 340 : Math.max(220, 70 + items.length * 34);\n  return { url: 'https://quickchart.io/chart?w=600&h=' + h + '&bkg=white&devicePixelRatio=2&c=' + encodeURIComponent(JSON.stringify(cfg)), h, items };\n};\nconst parts = [];\n\nif (d.summary) parts.push(row(`<div style=\"background:#f4f7fb;border-left:4px solid ${NAVY};padding:14px 16px;font:15px/1.6 ${F};color:${INK}\">${esc(d.summary)}</div>`));\n\nconst kpis = arr(d.kpis).slice(0, 5);\nif (kpis.length) parts.push(row(`<table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" role=\"presentation\"><tr>${kpis.map(k => `<td width=\"${Math.floor(100 / kpis.length)}%\" style=\"padding:4px\" valign=\"top\"><div style=\"border:1px solid ${LINE};border-radius:8px;padding:14px 6px;text-align:center\"><div style=\"font:bold 22px ${F};color:${NAVY}\">${esc(k.value)}</div><div style=\"font:12px ${F};color:${MUTED};padding-top:4px\">${esc(k.label)}</div></div></td>`).join('')}</tr></table>`));\n\nif (arr(d.findings).length) {\n  parts.push(section('Key findings'));\n  arr(d.findings).forEach((f, i) => parts.push(row(`<table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" role=\"presentation\" style=\"border:1px solid ${LINE};border-radius:8px\"><tr><td width=\"46\" valign=\"top\" style=\"padding:14px 0 14px 14px\"><div style=\"width:30px;height:30px;line-height:30px;border-radius:15px;background:${NAVY};color:#ffffff;text-align:center;font:bold 14px ${F}\">${i + 1}</div></td><td valign=\"top\" style=\"padding:14px\"><div style=\"font:bold 15px ${F};color:${INK}\">${esc(f.headline)}</div><div style=\"font:14px/1.5 ${F};color:${MUTED};padding-top:4px\">${esc(f.detail)}</div></td><td width=\"120\" align=\"right\" valign=\"top\" style=\"padding:14px;font:bold 17px ${F};color:${NAVY}\">${esc(f.value)}</td></tr></table>`)));\n}\n\nconst charts = arr(d.charts).filter(c => arr(c.items).length).slice(0, 3);\nif (charts.length) {\n  parts.push(section('Charts'));\n  charts.forEach(c => {\n    const ch = chartUrl(c);\n    parts.push(row(`<div style=\"border:1px solid ${LINE};border-radius:8px;padding:10px\"><img src=\"${ch.url}\" width=\"580\" alt=\"${esc(c.title)}\" style=\"display:block;width:100%;max-width:580px;height:auto;border:0\"></div>`));\n    parts.push(row(`<table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" role=\"presentation\"><tr>${th(esc(c.x_label || 'Item'))}${th(esc(c.y_label || 'Value'), 'right')}</tr>${ch.items.map(x => `<tr>${td(esc(x.label))}${td(fmt(x.value), 'text-align:right')}</tr>`).join('')}</table>`));\n  });\n}\n\nif (arr(d.data_quality).length) {\n  parts.push(section('Data quality'));\n  parts.push(row(`<table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" role=\"presentation\"><tr>${th('Check')}${th('Result')}${th('Status', 'right')}</tr>${arr(d.data_quality).map(q => `<tr>${td(esc(q.check))}${td(esc(q.result))}${td(pill(q.status), 'text-align:right')}</tr>`).join('')}</table>`));\n}\n\nif (arr(d.columns).length) {\n  parts.push(section('Columns in the file'));\n  parts.push(row(`<table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" role=\"presentation\"><tr>${th('Column')}${th('Type')}${th('Missing')}${th('Note')}</tr>${arr(d.columns).map(c => `<tr>${td(esc(c.name), 'font-weight:bold')}${td(esc(c.type))}${td(esc(c.missing))}${td(esc(c.note), 'color:' + MUTED)}</tr>`).join('')}</table>`));\n}\n\nif (arr(d.assumptions).length) { parts.push(section('Assumptions')); parts.push(row(list(arr(d.assumptions)))); }\nif (arr(d.recommendations).length) { parts.push(section('Recommended next steps')); parts.push(row(list(arr(d.recommendations)))); }\nif (arr(d.checks_to_confirm).length) { parts.push(section('Checks to confirm')); parts.push(row(list(arr(d.checks_to_confirm)))); }\n\nif (!ex.data) {  // fallback: the model did not return JSON, so render its text with real headings and lists\n  parts.push(section('Report'));\n  const html = String(ex.raw || 'No report was returned.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').split('\\n').map(l => {\n    if (/^\\s*#{1,6}\\s+/.test(l)) return `<div style=\"font:bold 15px ${F};color:${NAVY};padding:14px 0 4px\">${l.replace(/^\\s*#+\\s*/, '')}</div>`;\n    if (/^\\s*[-*]\\s+/.test(l)) return `<div style=\"padding-left:14px\">&bull; ${l.replace(/^\\s*[-*]\\s+/, '')}</div>`;\n    return l.trim() ? `<div>${l}</div>` : '';\n  }).join('').replace(/\\*\\*(.+?)\\*\\*/g, '<b>$1</b>').replace(/\\[([^\\]]*)\\]\\([^)]*\\)/g, '$1');\n  parts.push(row(`<div style=\"font:14px/1.6 ${F};color:${INK}\">${html}</div>`));\n}\n\nconst title = clean(d.title) || 'Data analysis report';\nconst emailHtml = `<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"></head><body style=\"margin:0;padding:0;background:#eef1f5\">\n<table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" role=\"presentation\" style=\"background:#eef1f5\"><tr><td align=\"center\" style=\"padding:24px 10px\">\n<table width=\"660\" cellpadding=\"0\" cellspacing=\"0\" role=\"presentation\" style=\"max-width:660px;width:100%;background:#ffffff;border-radius:10px\">\n<tr><td style=\"background:${NAVY};padding:24px 28px;border-radius:10px 10px 0 0\"><div style=\"font:bold 12px ${F};color:#c9d6ea;letter-spacing:2px\">DATA ANALYSIS</div><div style=\"font:bold 24px ${F};color:#ffffff;padding-top:6px\">${esc(title)}</div><div style=\"font:13px ${F};color:#c9d6ea;padding-top:6px\">${esc(fileName)} &middot; ${today}</div></td></tr>\n<tr><td style=\"padding:6px 28px 28px\"><table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" role=\"presentation\">\n<tr><td style=\"padding-top:16px\"><div style=\"background:#fff4e5;border-left:4px solid #e69500;padding:10px 14px;font:13px ${F};color:#6b4a00\">Draft for human review: check every figure against the source before you share it.</div></td></tr>\n${parts.join('\\n')}\n</table></td></tr>\n<tr><td style=\"padding:14px 28px;border-top:1px solid ${LINE};font:11px ${F};color:#8a93a3\">Generated by an n8n workflow: OpenAI Code Interpreter for the analysis, QuickChart for the charts.</td></tr>\n</table></td></tr></table></body></html>`;\n\nreturn [{ json: { subject: `Data analysis report: ${title}`, emailHtml } }];"
+      }
+    },
+    {
+      "id": "a7",
+      "name": "Email report",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1344,
+        96
+      ],
+      "parameters": {
+        "fromEmail": "Data Analyst Bot <nqwala1994@gmail.com>",
+        "toEmail": "nqwala1994@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "html",
+        "html": "={{ $json.emailHtml }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "smtp": {
+          "id": "",
+          "name": "SMTP account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Upload CSV form": {
+      "main": [
+        [
+          {
+            "node": "Prepare file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare file": {
+      "main": [
+        [
+          {
+            "node": "Upload CSV to OpenAI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload CSV to OpenAI": {
+      "main": [
+        [
+          {
+            "node": "OpenAI analysis engine",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI analysis engine": {
+      "main": [
+        [
+          {
+            "node": "Read analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read analysis": {
+      "main": [
+        [
+          {
+            "node": "Build email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build email": {
+      "main": [
+        [
+          {
+            "node": "Email report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Africa/Johannesburg"
+  }
+}
