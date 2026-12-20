@@ -1,12 +1,12 @@
 # AI Data Analyst: CSV to email report (n8n)
 
-An n8n workflow that turns a CSV file into a formatted data analysis report delivered by email. You upload a file through a web form. The workflow sends it to the OpenAI API, where Code Interpreter runs Python (pandas) on the data. The email that comes back covers data quality checks, the top five findings, charts and a list of figures to verify.
+An n8n workflow that turns a CSV file into a formatted data analysis report delivered by email. You upload a file through a web form. The workflow profiles the file with plain code, then sends it to the OpenAI API, where Code Interpreter runs Python (pandas) on the data. The email that comes back covers data quality checks, the top five findings, charts and a list of figures to verify.
 
-The design follows the way I signed off results as a laboratory technical signatory: **data quality first, assumptions stated, every number traceable, and a human check before anything is shared.**
+The design follows the way I signed off results as a laboratory technical signatory: **data quality first, assumptions stated, every number traceable, and a human check before anything is shared.** Counts, totals and chart values are calculated by the workflow itself, not by the AI.
 
 ![Report email](screenshots/email-report-top.jpg)
 
-*Top of the email produced from the World Layoffs dataset (2,361 rows). [Full email](screenshots/email-report-full.jpg)*
+*Top of the email produced from the World Layoffs dataset (2,361 rows).*
 
 ---
 
@@ -15,11 +15,12 @@ The design follows the way I signed off results as a laboratory technical signat
 ```mermaid
 flowchart LR
     A[Upload CSV form] --> B[Prepare file]
-    B --> C[Upload CSV to OpenAI<br/>POST /v1/files]
-    C --> D[OpenAI analysis engine<br/>POST /v1/responses<br/>Code Interpreter]
-    D --> E[Read analysis<br/>parse JSON]
-    E --> F[Build email<br/>HTML + charts]
-    F --> G[Email report<br/>Gmail SMTP]
+    B --> C[Profile CSV<br/>counts and totals in code]
+    C --> D[Upload CSV to OpenAI<br/>POST /v1/files]
+    D --> E[OpenAI analysis engine<br/>POST /v1/responses<br/>Code Interpreter]
+    E --> F[Read analysis<br/>parse JSON]
+    F --> G[Build email<br/>HTML + charts]
+    G --> H[Email report<br/>Gmail SMTP]
 ```
 
 ![Workflow run](screenshots/workflow-run-success.png)
@@ -27,52 +28,64 @@ flowchart LR
 | # | Node | Type | What it does |
 |---|------|------|--------------|
 | 1 | Upload CSV form | Form Trigger | Web form with a single CSV upload field. Shows a "report will be emailed" message on submit. |
-| 2 | Prepare file | Code | Renames the uploaded file to a fixed binary key (`data`) so the next node always finds it. |
-| 3 | Upload CSV to OpenAI | HTTP Request | Uploads the file to the OpenAI Files API (`purpose: user_data`) and returns a file ID. |
-| 4 | OpenAI analysis engine | HTTP Request | Calls the Responses API with `gpt-5.4-mini` and the Code Interpreter tool. The file is mounted in the container, and the model writes and runs pandas code. Retries up to 3 times. |
-| 5 | Read analysis | Code | Extracts the model's answer and parses the structured JSON (title, KPIs, columns, data quality, findings, charts, next steps, checks). |
-| 6 | Build email | Code | Builds a Gmail-safe HTML email (tables and inline styles) with KPI tiles, numbered finding cards, status labels and chart images. |
-| 7 | Email report | Send Email (SMTP) | Sends the report through Gmail. |
+| 2 | Prepare file | Code | Renames the uploaded file to a fixed binary key (`data`) so the next nodes always find it. |
+| 3 | Profile CSV | Code | Parses the CSV with plain JavaScript and calculates rows, columns, exact duplicates, missing values per column and the total of every numeric column. No AI is involved. |
+| 4 | Upload CSV to OpenAI | HTTP Request | Uploads the file to the OpenAI Files API (`purpose: user_data`) and returns a file ID. |
+| 5 | OpenAI analysis engine | HTTP Request | Calls the Responses API with `gpt-5.4-mini` and the Code Interpreter tool. The model writes and runs pandas code on the file and receives the verified figures from step 3 as fixed facts. Retries up to 3 times. |
+| 6 | Read analysis | Code | Extracts the model's answer and parses the structured JSON (title, KPIs, columns, data quality, findings, chart choices, next steps, checks). |
+| 7 | Build email | Code | Calculates every chart value from the file, then builds a Gmail-safe HTML email (tables and inline styles) with KPI tiles, finding cards, status labels and chart images. |
+| 8 | Email report | Send Email (SMTP) | Sends the report through Gmail. |
 
 ### What the report contains
 
 1. **Summary and KPI tiles**: rows, columns, duplicates, totals.
 2. **Key findings**: five findings, each with the number behind it.
-3. **Charts**: bar charts for rankings and line charts for trends. The model decides which findings are clearer as a picture. Each chart has a title and axis labels, with a table of exact values underneath.
+3. **Charts**: the model chooses what to chart, for example "total layoffs by country, top 10" or "monthly total layoffs". The workflow calculates the values from the file. Each chart has a title and axis labels, with a table of exact values underneath.
 4. **Data quality**: each check with an OK / Check / Issue status.
-5. **Columns in the file**: type, missing values and a note per column.
-6. **Assumptions**
-7. **Recommended next steps**
-8. **Checks to confirm**: figures a person should verify against the source.
+5. **Verified figures**: rows, duplicates, missing values and column totals, calculated by the workflow without AI.
+
+   ![Verified figures](screenshots/email-verified-figures.jpg)
+
+6. **Columns in the file**: type, missing values and a note per column.
+7. **Assumptions**
+8. **Recommended next steps**
+9. **Checks to confirm**: figures a person should verify against the source.
 
 ### Design decisions
 
-- **Structured output instead of free text.** The model returns one JSON object, and n8n builds the email layout from it. This keeps the format the same on every run and stops Markdown symbols (`##`, `**`) from leaking into the email.
-- **Code nodes instead of a second AI agent** for parsing and formatting. They are deterministic, cheaper and easier to debug.
-- **Charts as hosted images (QuickChart)** rather than embedded images, because Gmail does not display base64 images inside an email. Only the aggregated chart values are sent to QuickChart, not the CSV file.
+- **Numbers in code, words from the AI.** The model is good at describing data and choosing what matters, but it got totals and monthly figures wrong during testing (see Validation). Counts, totals and chart values are therefore calculated by Code nodes. The AI writes the narrative and decides what to show.
+- **Structured output instead of free text.** The model returns one JSON object, and n8n builds the email from it. The format stays the same on every run, and Markdown symbols (`##`, `**`) never leak into the email.
+- **Code nodes instead of a second AI agent** for parsing, checking and formatting. They are deterministic, cheaper and easier to debug.
+- **Charts as hosted images (QuickChart)**, because Gmail does not display base64 images inside an email. Only the aggregated chart values are sent to QuickChart, not the CSV file.
 - **Human review built in.** Every email carries a "draft for human review" banner and a "Checks to confirm" list.
 
 ---
 
 ## Validation
 
-I recomputed the headline figures from the raw CSV with pandas ([`docs/validate_figures.py`](docs/validate_figures.py)) and compared them with the report:
+I recomputed the figures from the raw CSV with pandas ([`docs/validate_figures.py`](docs/validate_figures.py)) and compared them with each test run.
 
-| Figure | Report | Recomputed | Match |
-|--------|-------:|-----------:|:-----:|
-| Rows | 2,361 | 2,361 | ✅ |
-| Rows with no `total_laid_off` | 740 | 740 | ✅ |
-| Rows with a layoff count | 1,621 | 1,621 | ✅ |
-| Exact duplicate rows | 5 | 5 | ✅ |
-| Rows with country "United States." (trailing full stop) | 4 | 4 | ✅ |
-| United States total layoffs | 256,474 | 256,474 | ✅ |
-| Amazon total layoffs | 18,150 | 18,150 | ✅ |
-| Highest month (January 2023) | 84,714 | 84,714 | ✅ |
-| **Total recorded layoffs** | **362,886** | **386,379** | ❌ |
+| Figure | Recomputed | Run 1 (AI only) | Run 2 (with Profile CSV) |
+|--------|-----------:|----------------:|-------------------------:|
+| Rows | 2,361 | 2,361 ✅ | 2,361 ✅ |
+| Rows with no `total_laid_off` | 740 | 740 ✅ | 740 ✅ |
+| Exact duplicate rows | 5 | 5 ✅ | 5 ✅ |
+| United States total layoffs | 256,474 | 256,474 ✅ | – |
+| Highest month (January 2023) | 84,714 | 84,714 ✅ | 84,714 ✅ |
+| **Total recorded layoffs** | **386,379** | **362,886 ❌** | **386,379 ✅** |
+| **Monthly trend (37 months)** | sums to 385,879 | **values wrong and stopped at Feb 2022 ❌** | **most months wrong ❌** (e.g. Mar 2022: 61,425 vs 5,714) |
 
-Eight of nine figures matched. The overall total did not, which is exactly why the report carries a review banner and a "Checks to confirm" list. After this run I added an instruction to calculate every total directly from the full column and double-check it. AI-generated figures should still be verified before they are shared.
+**What I changed as a result:**
 
-The first version also cut the monthly trend chart off at 24 points, so it stopped at February 2022 and missed the January 2023 peak. The chart now covers the full date range (quarterly when there are more than 40 months).
+- After run 1, I added the **Profile CSV** node. Totals are calculated in code and given to the model as fixed facts, which fixed the total in run 2.
+- Run 2 showed that the model also invented most of the monthly chart values, even with the correct total. So the model now only chooses *what* to chart, and the **Build email** node calculates every chart value from the file. I tested this calculation against pandas on the same file:
+  - Top countries: United States 256,474, India 35,993, Netherlands 17,220
+  - Monthly: March 2022 5,714, January 2023 84,714
+  - Industries by row count: Finance 284, Retail 195
+
+  All of these matched.
+
+The lesson: an AI model's numbers need checking even when it runs real code. The finding cards are still written by the model, so the report keeps its review banner and "Checks to confirm" list.
 
 ---
 
@@ -81,13 +94,13 @@ The first version also cut the monthly trend chart off at 24 points, so it stopp
 | Problem | Cause | Fix |
 |---------|-------|-----|
 | `Credentials not found` on the HTTP nodes | The imported workflow had no API credential attached | Created the OpenAI credential in n8n and selected it on every HTTP node |
-| `Credentials not found` on *Download chart* only | One node was missed when attaching credentials | Selected the credential on that node too (this node was removed in a later version) |
 | Report showed `##`, `###` and `**` as plain text | The model wrote Markdown, and the email cannot render it | Switched to structured JSON output, plus a clean-up step that strips any leftover Markdown |
-| A stray "Download the chart" line appeared in the report | The model linked to a file in its sandbox | Replaced the file chart with charts drawn from the JSON values and removed sandbox links |
+| A stray "Download the chart" line appeared in the report | The model linked to a file in its sandbox | Removed file charts. Charts are now drawn from values the workflow calculates |
 | `400 Request blocked.` from the Responses API | An intermittent rejection on OpenAI's side; the same request passed on a rerun | Turned on **Retry On Fail** (3 tries, 5 seconds apart) on the analysis node |
 | `The service refused the connection – perhaps it is offline` on *Email report* | The SMTP credential had no host or port, so n8n tried to send through the local machine | Host `smtp.gmail.com`, port `465`, SSL/TLS on, with a Gmail **app password** |
-| Trend chart stopped at February 2022 | The email builder limited line charts to 24 points | Raised the limit and asked the model for quarterly points when there are more than 40 months |
-| Total recorded layoffs did not match the recomputed figure | Model calculation error | Caught during validation. The prompt now asks the model to recalculate totals from the full column, and the report still flags figures for human checking |
+| Trend chart stopped at February 2022 | The email builder limited line charts to 24 points | Line charts now cover the full date range |
+| Total recorded layoffs was wrong (362,886 instead of 386,379) | Model calculation error | Added the **Profile CSV** node, which calculates totals in code and passes them to the model as fixed facts |
+| Monthly chart values were wrong (most of 37 months) | The model produced chart values that did not match the data | The model now only names the chart, columns and grouping. The workflow calculates the values from the file |
 
 ---
 
@@ -102,7 +115,7 @@ docker run -it --rm --name n8n -p 5678:5678 \
   -v n8n_data:/home/node/.n8n n8nio/n8n
 ```
 
-Open http://localhost:5678.
+Open http://localhost:5678. Workflows and credentials are kept in the `n8n_data` volume, so they survive stopping Docker.
 
 ### 2. Import the workflow
 
@@ -133,12 +146,22 @@ The test data is the public **World Layoffs** dataset (`layoffs.csv`) from Alex 
 
 ## Limitations
 
-- The analysis is only as reliable as the model's code. The validation above shows it can get a total wrong, so figures need a human check.
+- The finding cards are written by the model and can still contain errors, so the report needs a human check before it is shared.
 - The file is sent to OpenAI for processing, so don't use this on confidential data without the right agreement in place.
+- Profile CSV holds the whole file in memory, which suits files of up to tens of thousands of rows.
+- Dates in `m/d/yyyy` and `yyyy-mm-dd` formats are recognised for trend charts.
 - It runs on a local n8n instance. The form is only available while Docker and n8n are running.
 
 ## Next steps
 
-- An approval step (send-and-wait) before the report goes to anyone else
-- A deterministic pandas check node that recomputes the KPIs and flags any mismatch automatically
-- Scheduled runs on a shared folder instead of a manual upload
+- **A data cleaning node before the analysis**, applying the same steps as my [SQL cleaning project](https://github.com/Lindokuhle-Nqwala/world-layoffs-sql-cleaning) so everything downstream works on clean data:
+  - remove exact duplicates
+  - trim spaces
+  - standardise labels (for example "United States." → "United States", and Crypto / Crypto Currency / CryptoCurrency → Crypto)
+  - convert text dates to real dates
+  - treat `NULL` text as missing
+
+  The report would then show a before-and-after table of what was cleaned.
+- An approval step (send-and-wait) before the report goes to anyone else.
+- A check that compares the numbers in the model's finding cards with the verified figures and flags any mismatch automatically.
+- Scheduled runs on a shared folder instead of a manual upload.
