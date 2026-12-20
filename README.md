@@ -4,6 +4,10 @@ An n8n workflow that turns a CSV file into a formatted data analysis report deli
 
 The design follows the way I signed off results as a laboratory technical signatory: **data quality first, assumptions stated, every number traceable, and a human check before anything is shared.** Counts, totals and chart values are calculated by the workflow itself, not by the AI.
 
+![Workflow running](screenshots/demo.gif)
+
+*A run from start to finish: upload the CSV in the form, then all 8 steps complete in about 2 minutes and the report is emailed.*
+
 ![Report email](screenshots/email-report-top.jpg)
 
 *Top of the email produced from the World Layoffs dataset (2,361 rows).*
